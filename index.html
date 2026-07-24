@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DSE · ACI — LSTM Forecasting</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+  :root{
+    --bg:#0a0b0d; --panel:#0f1113; --panel-2:#141719; --border:#20252b;
+    --text:#e7eaec; --muted:#7d8790; --faint:#4a5158;
+    --accent:#4ade80;            /* terminal green — change this one line to re-tint */
+    --accent-soft:rgba(74,222,128,.12);
+    --naive:#f5a524; --grid:rgba(255,255,255,.05);
+    --mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{background:var(--bg);color:var(--text);font-family:var(--mono);line-height:1.55;
+    font-size:14px;-webkit-font-smoothing:antialiased;
+    background-image:radial-gradient(circle at 15% 0%,rgba(74,222,128,.05),transparent 40%),
+                     linear-gradient(var(--grid) 1px,transparent 1px),
+                     linear-gradient(90deg,var(--grid) 1px,transparent 1px);
+    background-size:auto,44px 44px,44px 44px;}
+  a{color:inherit;text-decoration:none}
+  .wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+  .mono-label{color:var(--muted);font-size:11px;letter-spacing:.18em;text-transform:uppercase}
+  .accent{color:var(--accent)}
+
+  /* top bar */
+  header{position:sticky;top:0;z-index:50;backdrop-filter:blur(10px);
+    background:rgba(10,11,13,.72);border-bottom:1px solid var(--border)}
+  .bar{display:flex;align-items:center;justify-content:space-between;height:56px}
+  .logo{display:flex;align-items:center;gap:10px;font-weight:700}
+  .logo .box{width:28px;height:28px;border:1px solid var(--accent);color:var(--accent);
+    display:grid;place-items:center;border-radius:6px;font-size:12px}
+  nav a{color:var(--muted);font-size:12px;margin-left:18px;letter-spacing:.08em}
+  nav a:hover{color:var(--accent)}
+  .status{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted)}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--accent);
+    box-shadow:0 0 0 0 rgba(74,222,128,.6);animation:pulse 2s infinite}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(74,222,128,.5)}70%{box-shadow:0 0 0 7px rgba(74,222,128,0)}100%{box-shadow:0 0 0 0 rgba(74,222,128,0)}}
+
+  /* hero */
+  .hero{padding:74px 0 48px;border-bottom:1px solid var(--border)}
+  .hero .tag{color:var(--muted);font-size:12px;letter-spacing:.15em}
+  .hero h1{font-size:clamp(30px,5vw,52px);line-height:1.05;margin:14px 0 16px;font-weight:800;letter-spacing:-.5px}
+  .hero h1 .sub{color:var(--accent)}
+  .hero p{color:var(--muted);max-width:640px;font-size:14.5px}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}
+  .chip{border:1px solid var(--border);background:var(--panel);padding:5px 11px;border-radius:20px;
+    font-size:11.5px;color:var(--muted)}
+  .chip b{color:var(--text);font-weight:600}
+
+  /* sections */
+  section{padding:52px 0;border-bottom:1px solid var(--border)}
+  .sec-head{display:flex;align-items:baseline;gap:14px;margin-bottom:26px}
+  .sec-head .num{color:var(--accent);font-size:12px;letter-spacing:.15em}
+  .sec-head h2{font-size:22px;font-weight:700;letter-spacing:-.3px}
+  .cmd{color:var(--faint);font-size:12px;margin-bottom:18px}
+  .cmd::before{content:"$ ";color:var(--accent)}
+
+  /* grids & cards */
+  .grid{display:grid;gap:14px}
+  .g4{grid-template-columns:repeat(4,1fr)}
+  .g3{grid-template-columns:repeat(3,1fr)}
+  .g2{grid-template-columns:1.4fr 1fr}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:18px}
+  .stat .k{color:var(--muted);font-size:11px;letter-spacing:.12em;text-transform:uppercase}
+  .stat .v{font-size:26px;font-weight:700;margin-top:8px}
+  .stat .v small{font-size:13px;color:var(--muted);font-weight:500}
+  .metric .v{color:var(--accent)}
+
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:right;padding:10px 12px;border-bottom:1px solid var(--border)}
+  th:first-child,td:first-child{text-align:left}
+  thead th{color:var(--muted);font-weight:600;font-size:11px;letter-spacing:.1em;text-transform:uppercase}
+  tr.win td{color:var(--accent)}
+  .note{margin-top:14px;padding:14px 16px;border-left:2px solid var(--accent);
+    background:var(--accent-soft);border-radius:0 8px 8px 0;color:#cfe9d8;font-size:12.5px}
+
+  .chart-card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:16px 16px 8px}
+  .chart-wrap{position:relative;height:340px}
+  .legend{display:flex;gap:18px;margin:4px 4px 12px;font-size:12px;color:var(--muted);flex-wrap:wrap}
+  .legend span{display:inline-flex;align-items:center;gap:7px}
+  .swatch{width:14px;height:3px;border-radius:2px;display:inline-block}
+
+  .controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+  .btn{font-family:var(--mono);font-size:12.5px;color:var(--muted);background:var(--panel-2);
+    border:1px solid var(--border);padding:8px 16px;border-radius:8px;cursor:pointer;transition:.15s;letter-spacing:.05em}
+  .btn:hover{color:var(--text);border-color:var(--faint)}
+  .btn.active{color:var(--bg);background:var(--accent);border-color:var(--accent);font-weight:700}
+  .spin{color:var(--muted);font-size:12px}
+
+  footer{padding:34px 0 60px;color:var(--muted);font-size:12px;
+    display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
+
+  .loading{color:var(--faint)}
+  @media(max-width:820px){.g4{grid-template-columns:repeat(2,1fr)}.g3{grid-template-columns:1fr}.g2{grid-template-columns:1fr}nav{display:none}}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap bar">
+    <div class="logo"><span class="box">RS</span> DSE<span class="accent">/</span>Forecast</div>
+    <nav>
+      <a href="#overview">Overview</a>
+      <a href="#metrics">Metrics</a>
+      <a href="#history">History</a>
+      <a href="#forecast">Forecast</a>
+      <a href="#features">Features</a>
+    </nav>
+    <div class="status"><span class="dot"></span> System: Online</div>
+  </div>
+</header>
+
+<div class="wrap">
+
+  <div class="hero">
+    <div class="tag">PROJECT · #DSE—LSTM—001 // TIME-SERIES FORECASTING</div>
+    <h1>Dhaka Stock Exchange<br><span class="sub" id="hero-ticker">ACI</span> · LSTM price forecasting</h1>
+    <p>A recurrent neural network trained on 15 years of daily prices, benchmarked
+       honestly against a naive baseline. Every number below is served live from the
+       trained model via a FastAPI backend.</p>
+    <div class="chips" id="hero-chips"><span class="chip loading">booting model…</span></div>
+  </div>
+
+  <!-- 01 overview -->
+  <section id="overview">
+    <div class="sec-head"><span class="num">01</span><h2>Operator overview</h2></div>
+    <div class="cmd">cat dataset.meta</div>
+    <div class="grid g4" id="overview-cards">
+      <div class="card stat"><div class="k">loading</div><div class="v loading">…</div></div>
+    </div>
+  </section>
+
+  <!-- 02 metrics -->
+  <section id="metrics">
+    <div class="sec-head"><span class="num">02</span><h2>Evaluation &amp; baseline</h2></div>
+    <div class="cmd">python evaluate.py --model lstm --baseline persistence</div>
+    <div class="grid g4" id="metric-cards" style="margin-bottom:18px">
+      <div class="card stat metric"><div class="k">loading</div><div class="v loading">…</div></div>
+    </div>
+    <div class="card">
+      <table id="baseline-table">
+        <thead><tr><th>Model</th><th>RMSE</th><th>MAE</th><th>MAPE %</th></tr></thead>
+        <tbody><tr><td class="loading">loading…</td><td></td><td></td><td></td></tr></tbody>
+      </table>
+      <div class="note" id="baseline-note">
+        Loading the honest interpretation…
+      </div>
+    </div>
+  </section>
+
+  <!-- 03 history -->
+  <section id="history">
+    <div class="sec-head"><span class="num">03</span><h2>Price history</h2></div>
+    <div class="cmd">plot closing_price --range 2008..2022</div>
+    <div class="chart-card">
+      <div class="legend"><span><i class="swatch" style="background:var(--accent)"></i> Closing price (BDT)</span></div>
+      <div class="chart-wrap"><canvas id="historyChart"></canvas></div>
+    </div>
+  </section>
+
+  <!-- 04 actual vs predicted -->
+  <section id="predicted">
+    <div class="sec-head"><span class="num">04</span><h2>Actual vs predicted</h2></div>
+    <div class="cmd">predict --set test</div>
+    <div class="chart-card">
+      <div class="legend">
+        <span><i class="swatch" style="background:var(--accent)"></i> Actual</span>
+        <span><i class="swatch" style="background:#60a5fa"></i> LSTM predicted</span>
+        <span><i class="swatch" style="background:var(--naive)"></i> Naive (persistence)</span>
+      </div>
+      <div class="chart-wrap"><canvas id="predChart"></canvas></div>
+    </div>
+  </section>
+
+  <!-- 05 forecast -->
+  <section id="forecast">
+    <div class="sec-head"><span class="num">05</span><h2>Live forecast</h2></div>
+    <div class="cmd" id="forecast-cmd">./forecast --days 30</div>
+    <div class="controls">
+      <button class="btn" data-days="3">3-day</button>
+      <button class="btn" data-days="7">7-day</button>
+      <button class="btn active" data-days="30">30-day</button>
+      <button class="btn" data-days="60">60-day</button>
+      <span class="spin" id="forecast-status"></span>
+    </div>
+    <div class="chart-card">
+      <div class="legend">
+        <span><i class="swatch" style="background:var(--muted)"></i> Recent actual</span>
+        <span><i class="swatch" style="background:var(--accent)"></i> Forecast</span>
+      </div>
+      <div class="chart-wrap"><canvas id="forecastChart"></canvas></div>
+    </div>
+    <div class="note">Recursive multi-step forecasts compound error — treat anything beyond a few days as illustrative, not a trading signal.</div>
+  </section>
+
+  <!-- 06 feature importance -->
+  <section id="features">
+    <div class="sec-head"><span class="num">06</span><h2>Feature importance</h2></div>
+    <div class="cmd">permutation_importance --metric rmse</div>
+    <div class="chart-card">
+      <div class="legend"><span><i class="swatch" style="background:var(--accent)"></i> Increase in RMSE when feature is shuffled</span></div>
+      <div class="chart-wrap"><canvas id="importanceChart"></canvas></div>
+    </div>
+  </section>
+
+  <footer>
+    <span>© 2026 Radowana Shaamim · DSE LSTM Forecasting</span>
+    <span>Build v1.0.0 · Model: LSTM(32×2) · <span class="accent">System: Online</span></span>
+  </footer>
+</div>
+
+<script>
+const API = "";  // same origin
+const fmt = (x,d=2)=>Number(x).toLocaleString(undefined,{minimumFractionDigits:d,maximumFractionDigits:d});
+const GRID = "rgba(255,255,255,.05)", TICK = "#7d8790";
+Chart.defaults.font.family = "'JetBrains Mono',ui-monospace,monospace";
+Chart.defaults.font.size = 11;
+Chart.defaults.color = TICK;
+
+const baseAxes = (xTicksMax=8)=>({
+  x:{grid:{color:GRID},ticks:{maxTicksLimit:xTicksMax,color:TICK}},
+  y:{grid:{color:GRID},ticks:{color:TICK}}
+});
+
+async function getJSON(u){const r=await fetch(API+u);if(!r.ok)throw new Error(u+" -> "+r.status);return r.json();}
+
+let forecastChart, activeDays=30;
+
+async function boot(){
+  try{
+    const [sum,ev,hist] = await Promise.all([
+      getJSON("/api/summary"), getJSON("/api/evaluation"), getJSON("/api/history")
+    ]);
+    renderHero(sum); renderOverview(sum); renderMetrics(ev);
+    renderHistory(hist); renderPred(ev); renderImportance(ev.feature_importance);
+    renderForecast(hist, await getJSON("/api/forecast?days=30"));
+    wireForecastButtons(hist);
+  }catch(e){
+    document.getElementById("hero-chips").innerHTML =
+      '<span class="chip" style="color:var(--naive)">⚠ backend not reachable — start the API (see README)</span>';
+    console.error(e);
+  }
+}
+
+function renderHero(s){
+  document.getElementById("hero-ticker").textContent = s.ticker;
+  document.getElementById("hero-chips").innerHTML = `
+    <span class="chip"><b>${s.ticker}</b> · ${s.exchange}</span>
+    <span class="chip"><b>${s.date_start}</b> → <b>${s.date_end}</b></span>
+    <span class="chip"><b>${s.n_observations.toLocaleString()}</b> trading days</span>
+    <span class="chip">lookback <b>${s.lookback}d</b></span>
+    <span class="chip"><b>${s.features.length}</b> features</span>`;
+}
+
+function renderOverview(s){
+  const el = document.getElementById("overview-cards");
+  const cards = [
+    ["Ticker", s.ticker, ""],
+    ["Observations", s.n_observations.toLocaleString(), "daily rows"],
+    ["Train / Val / Test", `${s.split.train} / ${s.split.val} / ${s.split.test}`, "chronological"],
+    ["Mean test price", fmt(s.mean_test_price,1), "BDT"],
+  ];
+  el.innerHTML = cards.map(([k,v,u])=>`
+    <div class="card stat"><div class="k">${k}</div><div class="v">${v} <small>${u}</small></div></div>`).join("");
+}
+
+function renderMetrics(ev){
+  const L = ev.metrics.lstm;
+  const cards = [
+    ["RMSE", fmt(L.rmse,2), "BDT"],
+    ["MAE", fmt(L.mae,2), "BDT"],
+    ["MAPE", fmt(L.mape,2), "%"],
+    ["Directional acc.", fmt(L.dir_acc,1), "%"],
+  ];
+  document.getElementById("metric-cards").innerHTML = cards.map(([k,v,u])=>`
+    <div class="card stat metric"><div class="k">${k}</div><div class="v">${v} <small>${u}</small></div></div>`).join("");
+
+  const N = ev.metrics.naive;
+  const lstmWins = L.rmse < N.rmse;
+  document.querySelector("#baseline-table tbody").innerHTML = `
+    <tr class="${!lstmWins?'win':''}"><td>Naive persistence</td><td>${fmt(N.rmse,3)}</td><td>${fmt(N.mae,3)}</td><td>${fmt(N.mape,3)}</td></tr>
+    <tr class="${lstmWins?'win':''}"><td>LSTM (32×2)</td><td>${fmt(L.rmse,3)}</td><td>${fmt(L.mae,3)}</td><td>${fmt(L.mape,3)}</td></tr>`;
+  document.getElementById("baseline-note").innerHTML = lstmWins
+    ? `The LSTM beats the naive persistence baseline on RMSE — a genuinely strong result for daily equity prices, which behave close to a random walk.`
+    : `The naive "tomorrow = today" baseline edges out the LSTM here. That is the <b>correct, well-documented</b> outcome for daily stock prices: the series is near a random walk, so a one-step level forecast is dominated by the last close. Reporting it proves the evaluation is honest and leak-free — a project that hides this baseline is usually hiding exactly this.`;
+}
+
+function lineChart(id,labels,datasets,opts={}){
+  return new Chart(document.getElementById(id),{
+    type:"line",
+    data:{labels,datasets},
+    options:{responsive:true,maintainAspectRatio:false,animation:false,
+      interaction:{intersect:false,mode:"index"},
+      plugins:{legend:{display:false},tooltip:{backgroundColor:"#14171a",borderColor:"#20252b",borderWidth:1}},
+      scales:opts.scales||baseAxes(), ...opts}
+  });
+}
+
+function renderHistory(h){
+  lineChart("historyChart",h.dates,[{
+    data:h.close,borderColor:"#4ade80",borderWidth:1.2,pointRadius:0,fill:true,
+    backgroundColor:"rgba(74,222,128,.06)",tension:.05
+  }]);
+}
+
+function renderPred(ev){
+  lineChart("predChart",ev.dates,[
+    {label:"Actual",data:ev.actual,borderColor:"#4ade80",borderWidth:1.4,pointRadius:0},
+    {label:"LSTM",data:ev.predicted,borderColor:"#60a5fa",borderWidth:1.2,pointRadius:0},
+    {label:"Naive",data:ev.naive,borderColor:"#f5a524",borderWidth:1,pointRadius:0,borderDash:[4,3]},
+  ]);
+}
+
+function renderImportance(imp){
+  new Chart(document.getElementById("importanceChart"),{
+    type:"bar",
+    data:{labels:imp.map(d=>d.feature),
+      datasets:[{data:imp.map(d=>d.increase_in_rmse),
+        backgroundColor:imp.map(d=>d.increase_in_rmse>=0?"rgba(74,222,128,.75)":"rgba(125,135,144,.5)"),
+        borderRadius:4}]},
+    options:{indexAxis:"y",responsive:true,maintainAspectRatio:false,animation:false,
+      plugins:{legend:{display:false},tooltip:{backgroundColor:"#14171a"}},
+      scales:{x:{grid:{color:GRID},ticks:{color:TICK}},y:{grid:{display:false},ticks:{color:"#e7eaec"}}}}
+  });
+}
+
+function renderForecast(hist,fc){
+  const tail = 60;
+  const hLabels = hist.dates.slice(-tail), hVals = hist.close.slice(-tail);
+  const labels = hLabels.concat(fc.dates);
+  const actualSeries = hVals.concat(new Array(fc.values.length).fill(null));
+  // connect last actual to first forecast
+  const fcSeries = new Array(hVals.length-1).fill(null).concat([hVals[hVals.length-1]], fc.values);
+  if(forecastChart) forecastChart.destroy();
+  forecastChart = lineChart("forecastChart",labels,[
+    {label:"Actual",data:actualSeries,borderColor:"#7d8790",borderWidth:1.2,pointRadius:0},
+    {label:"Forecast",data:fcSeries,borderColor:"#4ade80",borderWidth:1.8,pointRadius:0,
+      backgroundColor:"rgba(74,222,128,.07)",fill:true},
+  ]);
+}
+
+function wireForecastButtons(hist){
+  document.querySelectorAll(".controls .btn").forEach(btn=>{
+    btn.addEventListener("click",async()=>{
+      document.querySelectorAll(".controls .btn").forEach(b=>b.classList.remove("active"));
+      btn.classList.add("active");
+      const days = +btn.dataset.days;
+      document.getElementById("forecast-cmd").textContent = `./forecast --days ${days}`;
+      const st = document.getElementById("forecast-status");
+      st.textContent = "running inference…";
+      try{
+        const fc = await getJSON(`/api/forecast?days=${days}`);
+        renderForecast(hist,fc);
+        st.textContent = `✓ ${days} steps · from ${fc.last_date} (${fmt(fc.last_close,1)} BDT)`;
+      }catch(e){ st.textContent="⚠ forecast failed"; }
+    });
+  });
+}
+
+boot();
+</script>
+</body>
+</html>
